@@ -4,7 +4,7 @@ Deploy Gemma 4 31B on RunPod as a GPU pod with Ollama.
 
 ## Prerequisites
 
-- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0
+- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.10 (required for S3 native state locking via `use_lockfile`)
 - [pass](https://www.passwordstore.org/) with the following entries:
   - `pass apikey/runpod` — RunPod API key
   - `pass telegram/bot_token` — optional Telegram bot token for deployment notifications
@@ -15,9 +15,13 @@ Deploy Gemma 4 31B on RunPod as a GPU pod with Ollama.
 
 ```
 .
-├── Makefile              # All commands
-├── runpod.tf             # GPU Pod deployment (Ollama)
-└── variables.tf          # Pod variables
+├── .github/
+│   └── workflows/
+│       └── runpod-pod.yml  # Manual GitHub Actions deployment workflow
+├── docs/                   # Provider and API compatibility notes
+├── Makefile                # All commands
+├── runpod.tf               # GPU Pod deployment (Ollama)
+└── variables.tf            # Pod variables
 ```
 
 ## GPU Pod (Ollama)
@@ -26,13 +30,15 @@ Always-on pod running Ollama on A100 80GB. No auth — endpoint is open.
 
 ```bash
 make init           # terraform init
+make fmt            # terraform fmt -recursive
+make validate       # terraform validate
 make plan           # preview changes
 make apply          # deploy pod
-make output         # show Terraform outputs
+make output         # show Terraform outputs (JSON, including sensitive values)
 make destroy        # tear down pod
 ```
 
-After a successful `apply`, the pod endpoints are sent to Telegram if `telegram_bot_token` and `telegram_chat_id` are set. Terraform also exposes both the native Ollama API and the OpenAI-compatible API as outputs.
+After a successful `apply`, the pod endpoints are sent to Telegram if `telegram_bot_token` and `telegram_chat_id` are set. Terraform also exposes the pod ID, native Ollama API, and experimental OpenAI-compatible API as outputs marked `sensitive` so unauthenticated proxy URLs are not printed into public GitHub Actions logs. Use `make output` or `terraform output -raw <name>` to read them locally; CI delivers them via Telegram.
 
 ### Endpoint Selection
 
@@ -77,7 +83,7 @@ If you prefer to use environment variables directly, export `TF_VAR_telegram_bot
 
 Manual deployment is available through [`.github/workflows/runpod-pod.yml`](./.github/workflows/runpod-pod.yml).
 
-Set this repository secret before running the workflow:
+Set these repository secrets before running the workflow:
 
 - `AWS_ROLE_TO_ASSUME` — IAM role ARN that GitHub Actions assumes with OIDC
 - `RUNPOD_API_KEY` — RunPod API key used by the Terraform provider
@@ -90,7 +96,7 @@ Then open the `RunPod Pod` workflow in GitHub Actions and choose one of:
 - `apply`
 - `destroy`
 
-The workflow also accepts `ollama_model` and `use_spot` inputs, which map directly to the Terraform variables in this repo.
+The workflow also accepts `ollama_model`, `ollama_image_name`, and `use_spot` inputs, which map directly to the Terraform variables in this repo.
 
 For `apply`, the workflow now requires the Telegram secrets too so the endpoint notification can be sent after the pod becomes ready.
 
@@ -125,4 +131,6 @@ Example OIDC role creation flow:
 
 | Deployment | GPU | Cost | Scaling |
 |------------|-----|------|---------|
-| Pod (Ollama) | A100 80GB Community | ~$1.64/hr | Always on |
+| Pod (Ollama) | A100 80GB Community | ~$1.64/hr (varies by spot vs. on-demand) | Always on |
+
+`use_spot` defaults to `true` to reduce cost. Spot instances are interruptible and may be preempted by RunPod at any time; set `use_spot = false` (or uncheck it in the workflow dispatch inputs) if you need on-demand availability.

@@ -11,9 +11,11 @@ Avoid editing generated Terraform state files (`terraform.tfstate`, backups) unl
 ## Build, Test, and Development Commands
 
 - `make init` initializes the root Terraform workspace.
+- `make fmt` formats Terraform files recursively.
+- `make validate` validates the Terraform configuration.
 - `make plan` previews root pod changes.
 - `make apply` deploys the root pod.
-- `make output` prints root outputs such as the Ollama endpoint.
+- `make output` prints root outputs (JSON, including sensitive values) such as the Ollama endpoint.
 - `make destroy` tears down the root pod.
 
 ## Coding Style & Naming Conventions
@@ -29,7 +31,7 @@ There is no separate unit test suite in this repository. Validate changes with:
 For the pod module, the `null_resource.setup` provisioners provide a runtime smoke test after deployment. Treat a successful plan as the minimum review gate; deployment should only happen after reviewing the diff.
 
 ## Commit & Pull Request Guidelines
-This checkout does not include Git history, so there is no repository-specific commit pattern to mirror. Use short, imperative commit messages such as `Add pod endpoint output`. For pull requests, include:
+Use short, imperative commit messages such as `Add pod endpoint output`. For pull requests, include:
 
 - a brief description of the deployment change,
 - the commands run (`plan`, `apply`, etc.),
