@@ -17,6 +17,11 @@ on:
         required: true
         default: gemma4:31b
         type: string
+      ollama_image_name:
+        description: Ollama container image
+        required: true
+        default: ollama/ollama:latest
+        type: string
       use_spot:
         description: Use spot instances
         required: true
@@ -28,7 +33,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: runpod-pod-${{ github.ref }}
+  group: runpod-pod-state
   cancel-in-progress: false
 
 jobs:
@@ -44,6 +49,7 @@ jobs:
       TF_VAR_telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TF_VAR_telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
       TF_VAR_ollama_model: ${{ inputs.ollama_model }}
+      TF_VAR_ollama_image_name: ${{ inputs.ollama_image_name }}
       TF_VAR_use_spot: ${{ inputs.use_spot }}
 
     steps:
@@ -52,12 +58,8 @@ jobs:
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ env.AWS_ROLE_TO_ASSUME }}
-          aws-region: ${{ env.AWS_REGION }}
+          terraform_version: "1.11.4"
 
       - name: Validate secret
         run: |
@@ -69,6 +71,12 @@ jobs:
             echo "AWS_ROLE_TO_ASSUME secret is not set."
             exit 1
           }
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Terraform init
         run: terraform init -input=false
@@ -96,6 +104,7 @@ jobs:
       TF_VAR_telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TF_VAR_telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
       TF_VAR_ollama_model: ${{ inputs.ollama_model }}
+      TF_VAR_ollama_image_name: ${{ inputs.ollama_image_name }}
       TF_VAR_use_spot: ${{ inputs.use_spot }}
 
     steps:
@@ -104,12 +113,8 @@ jobs:
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ env.AWS_ROLE_TO_ASSUME }}
-          aws-region: ${{ env.AWS_REGION }}
+          terraform_version: "1.11.4"
 
       - name: Validate secret
         run: |
@@ -121,6 +126,12 @@ jobs:
             echo "AWS_ROLE_TO_ASSUME secret is not set."
             exit 1
           }
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Validate telegram secrets
         if: inputs.action == 'apply'
@@ -146,10 +157,6 @@ jobs:
       - name: Terraform apply
         if: inputs.action == 'apply'
         run: terraform apply -input=false -auto-approve -no-color
-
-      - name: Terraform output
-        if: inputs.action == 'apply'
-        run: terraform output -no-color
 
       - name: Terraform destroy
         if: inputs.action == 'destroy'
