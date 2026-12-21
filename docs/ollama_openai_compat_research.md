@@ -148,3 +148,9 @@ But the repo cannot fully solve:
 - Ollama OpenAI compatibility docs: <https://docs.ollama.com/api/openai-compatibility>
 - Ollama native chat docs: <https://docs.ollama.com/api/chat>
 - Open WebUI reasoning docs: <https://docs.openwebui.com/features/chat-features/reasoning-models/>
+
+## Update (2026-12-21)
+
+- Upstream Ollama issues `#15288` and `#15368` have since been closed.
+- This repository now pins the default container image to `ollama/ollama:0.40.25` instead of `ollama/ollama:latest`.
+- Recommend re-testing `/v1/chat/completions` with `reasoning_effort: "none"` on `0.40.25` before removing the experimental label or switching clients off the native `/api/chat` endpoint.

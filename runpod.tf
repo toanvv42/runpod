@@ -11,8 +11,8 @@ terraform {
 
   required_providers {
     runpod = {
-      source  = "decentralized-infrastructure/runpod"
-      version = "~> 1.0"
+      source  = "runpod/runpod"
+      version = "~> 2.2"
     }
     random = {
       source  = "hashicorp/random"
@@ -41,14 +41,13 @@ locals {
 }
 
 resource "runpod_pod" "gemma4_ollama" {
-  name              = "gemma4-ollama-${random_id.pod_suffix.hex}"
-  image_name        = var.ollama_image_name
-  gpu_type_ids      = ["NVIDIA A100-SXM4-80GB"]
-  gpu_count         = 1
-  cloud_type        = "COMMUNITY"
-  volume_in_gb      = 100
-  support_public_ip = true
-  interruptible     = var.use_spot
+  name           = "gemma4-ollama-${random_id.pod_suffix.hex}"
+  image          = var.ollama_image_name
+  gpu_type_id    = var.gpu_type_id
+  gpu_count      = 1
+  cloud          = var.cloud
+  desired_state  = "RUNNING"
+  wait_for_ready = true
 
   ports = [
     "11434/http",
@@ -58,6 +57,11 @@ resource "runpod_pod" "gemma4_ollama" {
   env = {
     OLLAMA_MODELS  = "/workspace/ollama"
     OLLAMA_NUM_CTX = "131072"
+  }
+
+  persistent_volume = {
+    size = 100
+    path = "/workspace"
   }
 }
 
@@ -167,6 +171,7 @@ resource "null_resource" "setup" {
       TELEGRAM_BOT_TOKEN = var.telegram_bot_token
       TELEGRAM_CHAT_ID   = var.telegram_chat_id
       POD_ID             = runpod_pod.gemma4_ollama.id
+      POD_COST           = try(format("$%.2f/hr", runpod_pod.gemma4_ollama.cost), "unknown")
       OLLAMA_NATIVE_API  = local.ollama_native_url
       OLLAMA_OPENAI_API  = local.ollama_openai_url
       MODEL              = local.model
@@ -178,8 +183,8 @@ resource "null_resource" "setup" {
         exit 0
       fi
 
-      MESSAGE=$(printf 'RunPod Ollama is ready\nPod ID: %s\nNative API: %s\nOpenAI API (experimental): %s\nModel: %s\n' \
-        "$${POD_ID}" "$${OLLAMA_NATIVE_API}" "$${OLLAMA_OPENAI_API}" "$${MODEL}")
+      MESSAGE=$(printf 'RunPod Ollama is ready\nPod ID: %s\nNative API: %s\nOpenAI API (experimental): %s\nModel: %s\nCost: %s\n' \
+        "$${POD_ID}" "$${OLLAMA_NATIVE_API}" "$${OLLAMA_OPENAI_API}" "$${MODEL}" "$${POD_COST}")
 
       if ! printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$${TELEGRAM_BOT_TOKEN}" | \
         curl -fsS --max-time 30 --config - \
@@ -210,4 +215,9 @@ output "ollama_native_api" {
 output "ollama_openai_api_experimental" {
   value     = local.ollama_openai_url
   sensitive = true
+}
+
+output "pod_cost_per_hour" {
+  value       = runpod_pod.gemma4_ollama.cost
+  description = "Current pod cost in USD per hour"
 }
