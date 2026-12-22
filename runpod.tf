@@ -18,10 +18,6 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.0"
     }
-    null = {
-      source  = "hashicorp/null"
-      version = "~> 3.0"
-    }
   }
 }
 
@@ -33,191 +29,124 @@ resource "random_id" "pod_suffix" {
   byte_length = 4
 }
 
-locals {
-  ollama_base_url   = "https://${runpod_pod.gemma4_ollama.id}-11434.proxy.runpod.net"
-  ollama_native_url = "${local.ollama_base_url}/api"
-  ollama_openai_url = "${local.ollama_base_url}/v1"
-  model             = var.ollama_model
+resource "random_password" "vllm_api_key" {
+  length  = 32
+  special = false
 }
 
-resource "runpod_pod" "gemma4_ollama" {
-  name           = "gemma4-ollama-${random_id.pod_suffix.hex}"
-  image          = var.ollama_image_name
+locals {
+  model_presets = {
+    "qwen3-coder-next" = {
+      model_id              = "qtum/Qwen3-Coder-Next-AWQ"
+      served_model_name     = "qwen3-coder-next"
+      default_max_model_len = 65536
+      extra_args            = "--enable-auto-tool-choice --tool-call-parser qwen3_coder"
+    }
+    "devstral-small-2" = {
+      model_id              = "mistralai/Devstral-Small-2-24B-Instruct-2512"
+      served_model_name     = "devstral-small-2"
+      default_max_model_len = 65536
+      extra_args            = "--enable-auto-tool-choice --tool-call-parser mistral"
+    }
+    "gemma-4-31b" = {
+      model_id              = "google/gemma-4-31B-it"
+      served_model_name     = "gemma-4-31b"
+      default_max_model_len = 32768
+      extra_args            = "--enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4"
+    }
+    "qwen3.5-27b" = {
+      model_id              = "Qwen/Qwen3.5-27B"
+      served_model_name     = "qwen3.5-27b"
+      default_max_model_len = 65536
+      extra_args            = "--enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3"
+    }
+  }
+
+  selected_preset   = local.model_presets[var.model_preset]
+  pod_name          = "vllm-${random_id.pod_suffix.hex}"
+  model_id          = var.custom_model_id != "" ? var.custom_model_id : local.selected_preset.model_id
+  served_model_name = var.custom_model_id != "" ? var.custom_model_id : local.selected_preset.served_model_name
+  max_model_len     = var.max_model_len > 0 ? var.max_model_len : local.selected_preset.default_max_model_len
+  vllm_extra_args   = trimspace(join(" ", compact([var.custom_model_id == "" ? local.selected_preset.extra_args : "", var.vllm_extra_args])))
+
+  pod_env = merge(
+    {
+      HF_HOME                = "/workspace/hf-cache"
+      VLLM_CACHE_ROOT        = "/workspace/vllm-cache"
+      TAILSCALE_VERSION      = var.tailscale_version
+      TS_AUTHKEY             = var.tailscale_auth_key
+      TS_HOSTNAME            = var.tailscale_hostname
+      TS_TAGS                = var.tailscale_tags
+      MODEL_ID               = local.model_id
+      SERVED_MODEL_NAME      = local.served_model_name
+      MAX_MODEL_LEN          = tostring(local.max_model_len)
+      GPU_MEMORY_UTILIZATION = tostring(var.gpu_memory_utilization)
+      VLLM_EXTRA_ARGS        = local.vllm_extra_args
+      VLLM_API_KEY           = random_password.vllm_api_key.result
+      POD_NAME               = local.pod_name
+    },
+    var.hf_token != "" ? { HF_TOKEN = var.hf_token } : {},
+    var.telegram_bot_token != "" ? { TELEGRAM_BOT_TOKEN = var.telegram_bot_token } : {},
+    var.telegram_chat_id != "" ? { TELEGRAM_CHAT_ID = var.telegram_chat_id } : {}
+  )
+}
+
+resource "runpod_pod" "vllm" {
+  name           = local.pod_name
+  image          = var.vllm_image_name
   gpu_type_id    = var.gpu_type_id
   gpu_count      = 1
   cloud          = var.cloud
+  disk           = 30
   desired_state  = "RUNNING"
   wait_for_ready = true
+  ports          = []
+  env            = local.pod_env
 
-  ports = [
-    "11434/http",
-    "22/tcp"
-  ]
-
-  env = {
-    OLLAMA_MODELS  = "/workspace/ollama"
-    OLLAMA_NUM_CTX = "131072"
-  }
+  args = jsonencode({
+    entrypoint = ["/bin/bash", "-c"]
+    cmd        = [file("${path.module}/scripts/startup.sh")]
+  })
 
   persistent_volume = {
-    size = 100
+    size = var.volume_size_gb
     path = "/workspace"
-  }
-}
-
-# Wait for Ollama to be ready, then pull and smoke-test the model
-resource "null_resource" "setup" {
-  depends_on = [runpod_pod.gemma4_ollama]
-
-  triggers = {
-    pod_id = runpod_pod.gemma4_ollama.id
-    model  = local.model
-  }
-
-  # Wait for Ollama to respond
-  provisioner "local-exec" {
-    interpreter = ["bash", "-euo", "pipefail", "-c"]
-
-    environment = {
-      OLLAMA_BASE_URL = local.ollama_base_url
-    }
-
-    command = <<-EOT
-      echo "Waiting for Ollama to be ready..."
-      for i in $(seq 1 60); do
-        if curl -fsS --max-time 5 "$${OLLAMA_BASE_URL}/api/tags" > /dev/null 2>&1; then
-          echo "Ollama is ready!"
-          exit 0
-        fi
-        echo "Attempt $i/60 - waiting 5s..."
-        sleep 5
-      done
-      echo "Ollama did not become ready after 60 attempts." >&2
-      exit 1
-    EOT
-  }
-
-  # Pull the model
-  provisioner "local-exec" {
-    interpreter = ["bash", "-euo", "pipefail", "-c"]
-
-    environment = {
-      OLLAMA_BASE_URL = local.ollama_base_url
-      MODEL           = local.model
-    }
-
-    command = <<-EOT
-      echo "Pulling $${MODEL}..."
-      PAYLOAD=$(jq -n --arg name "$${MODEL}" '{name: $name, stream: true}')
-      RESPONSE=$(mktemp)
-      trap 'rm -f "$${RESPONSE}"' EXIT
-      curl -fsS --max-time 900 \
-        -H "Content-Type: application/json" \
-        -X POST "$${OLLAMA_BASE_URL}/api/pull" \
-        -d "$${PAYLOAD}" \
-        -o "$${RESPONSE}"
-      if jq -e -s 'any(.[]; has("error") and .error != null and .error != "")' "$${RESPONSE}" > /dev/null; then
-        echo "Model pull returned an error:" >&2
-        jq -c 'select(has("error") and .error != null and .error != "")' "$${RESPONSE}" >&2
-        exit 1
-      fi
-      if ! jq -e -s 'any(.[]; .status == "success")' "$${RESPONSE}" > /dev/null; then
-        echo "Model pull did not report success." >&2
-        tail -n 20 "$${RESPONSE}" >&2
-        exit 1
-      fi
-      echo "Model pull complete."
-    EOT
-  }
-
-  # Smoke test the base endpoint response and installed model after the pull completes.
-  provisioner "local-exec" {
-    interpreter = ["bash", "-euo", "pipefail", "-c"]
-
-    environment = {
-      OLLAMA_BASE_URL = local.ollama_base_url
-      MODEL           = local.model
-    }
-
-    command = <<-EOT
-      echo "Smoke testing endpoint and installed model..."
-      if [[ "$${MODEL}" == *:* ]]; then
-        EXPECTED_MODEL="$${MODEL}"
-      else
-        EXPECTED_MODEL="$${MODEL}:latest"
-      fi
-      for i in $(seq 1 30); do
-        RESP=$(curl -fsS --max-time 10 "$${OLLAMA_BASE_URL}/" || true)
-        TAGS=$(curl -fsS --max-time 10 "$${OLLAMA_BASE_URL}/api/tags" || true)
-        if grep -q "Ollama is running" <<< "$${RESP}" && \
-          printf '%s' "$${TAGS}" | jq -e --arg model "$${MODEL}" --arg expected "$${EXPECTED_MODEL}" \
-            '(.models // []) | any(.name == $model or .name == $expected or .model == $model or .model == $expected)' \
-            > /dev/null 2>&1; then
-          echo "Smoke test passed!"
-          exit 0
-        fi
-        echo "Attempt $i/30 - endpoint or model not ready, waiting 10s..."
-        sleep 10
-      done
-      echo "Smoke test failed after retries." >&2
-      exit 1
-    EOT
-  }
-
-  provisioner "local-exec" {
-    interpreter = ["bash", "-euo", "pipefail", "-c"]
-
-    environment = {
-      TELEGRAM_BOT_TOKEN = var.telegram_bot_token
-      TELEGRAM_CHAT_ID   = var.telegram_chat_id
-      POD_ID             = runpod_pod.gemma4_ollama.id
-      POD_COST           = try(format("$%.2f/hr", runpod_pod.gemma4_ollama.cost), "unknown")
-      OLLAMA_NATIVE_API  = local.ollama_native_url
-      OLLAMA_OPENAI_API  = local.ollama_openai_url
-      MODEL              = local.model
-    }
-
-    command = <<-EOT
-      if [ -z "$${TELEGRAM_BOT_TOKEN}" ] || [ -z "$${TELEGRAM_CHAT_ID}" ]; then
-        echo "Telegram notification skipped: token or chat id not set."
-        exit 0
-      fi
-
-      MESSAGE=$(printf 'RunPod Ollama is ready\nPod ID: %s\nNative API: %s\nOpenAI API (experimental): %s\nModel: %s\nCost: %s\n' \
-        "$${POD_ID}" "$${OLLAMA_NATIVE_API}" "$${OLLAMA_OPENAI_API}" "$${MODEL}" "$${POD_COST}")
-
-      if ! printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$${TELEGRAM_BOT_TOKEN}" | \
-        curl -fsS --max-time 30 --config - \
-          -X POST \
-          --data-urlencode "chat_id=$${TELEGRAM_CHAT_ID}" \
-          --data-urlencode "text=$${MESSAGE}" \
-          --data-urlencode "disable_web_page_preview=true" \
-          > /dev/null; then
-        echo "Telegram notification failed." >&2
-        exit 1
-      fi
-      echo "Telegram notification sent."
-    EOT
   }
 }
 
 # Outputs
 output "pod_id" {
-  value     = runpod_pod.gemma4_ollama.id
+  value     = runpod_pod.vllm.id
   sensitive = true
 }
 
-output "ollama_native_api" {
-  value     = local.ollama_native_url
-  sensitive = true
+output "vllm_api_key" {
+  value       = random_password.vllm_api_key.result
+  sensitive   = true
+  description = "Bearer API key for the vLLM OpenAI-compatible endpoint"
 }
 
-output "ollama_openai_api_experimental" {
-  value     = local.ollama_openai_url
-  sensitive = true
+output "tailscale_hostname" {
+  value       = var.tailscale_hostname
+  description = "Tailscale MagicDNS hostname (OpenAI endpoint: https://<hostname>.<tailnet>.ts.net/v1)"
+}
+
+output "model_id" {
+  value       = local.model_id
+  description = "Hugging Face model ID served by vLLM"
+}
+
+output "served_model_name" {
+  value       = local.served_model_name
+  description = "Model name exposed on the OpenAI-compatible /v1 API"
+}
+
+output "max_model_len" {
+  value       = local.max_model_len
+  description = "Configured vLLM maximum context length"
 }
 
 output "pod_cost_per_hour" {
-  value       = runpod_pod.gemma4_ollama.cost
+  value       = runpod_pod.vllm.cost
   description = "Current pod cost in USD per hour"
 }

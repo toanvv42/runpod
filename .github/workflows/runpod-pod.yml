@@ -12,15 +12,30 @@ on:
           - plan
           - apply
           - destroy
-      ollama_model:
-        description: Ollama model tag to pull
+      model_preset:
+        description: Coding/reasoning model preset to serve
         required: true
-        default: gemma4:31b
+        default: qwen3-coder-next
+        type: choice
+        options:
+          - qwen3-coder-next
+          - devstral-small-2
+          - gemma-4-31b
+          - qwen3.5-27b
+      custom_model_id:
+        description: Optional Hugging Face repo ID override
+        required: false
+        default: ""
         type: string
-      ollama_image_name:
-        description: Ollama container image
+      max_model_len:
+        description: Max context length (0 uses preset default)
         required: true
-        default: ollama/ollama:0.40.25
+        default: "0"
+        type: string
+      vllm_image_name:
+        description: vLLM container image
+        required: true
+        default: vllm/vllm-openai:v0.35.0
         type: string
       gpu_type_id:
         description: RunPod GPU type ID
@@ -35,6 +50,16 @@ on:
         options:
           - COMMUNITY
           - SECURE
+      tailscale_hostname:
+        description: Tailscale MagicDNS hostname
+        required: true
+        default: runpod-vllm
+        type: string
+      tailscale_tags:
+        description: Optional comma-separated Tailscale tags (e.g. tag:runpod)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -54,12 +79,18 @@ jobs:
       AWS_REGION: ap-southeast-1
       AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
       TF_VAR_runpod_api_key: ${{ secrets.RUNPOD_API_KEY }}
+      TF_VAR_tailscale_auth_key: ${{ secrets.TAILSCALE_AUTH_KEY }}
+      TF_VAR_hf_token: ${{ secrets.HF_TOKEN }}
       TF_VAR_telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TF_VAR_telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
-      TF_VAR_ollama_model: ${{ inputs.ollama_model }}
-      TF_VAR_ollama_image_name: ${{ inputs.ollama_image_name }}
+      TF_VAR_model_preset: ${{ inputs.model_preset }}
+      TF_VAR_custom_model_id: ${{ inputs.custom_model_id }}
+      TF_VAR_max_model_len: ${{ inputs.max_model_len }}
+      TF_VAR_vllm_image_name: ${{ inputs.vllm_image_name }}
       TF_VAR_gpu_type_id: ${{ inputs.gpu_type_id }}
       TF_VAR_cloud: ${{ inputs.cloud }}
+      TF_VAR_tailscale_hostname: ${{ inputs.tailscale_hostname }}
+      TF_VAR_tailscale_tags: ${{ inputs.tailscale_tags }}
 
     steps:
       - name: Check out repository
@@ -70,10 +101,14 @@ jobs:
         with:
           terraform_version: "1.11.4"
 
-      - name: Validate secret
+      - name: Validate secrets
         run: |
           test -n "${TF_VAR_runpod_api_key}" || {
             echo "RUNPOD_API_KEY secret is not set."
+            exit 1
+          }
+          test -n "${TF_VAR_tailscale_auth_key}" || {
+            echo "TAILSCALE_AUTH_KEY secret is not set."
             exit 1
           }
           test -n "${AWS_ROLE_TO_ASSUME}" || {
@@ -110,12 +145,18 @@ jobs:
       AWS_REGION: ap-southeast-1
       AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
       TF_VAR_runpod_api_key: ${{ secrets.RUNPOD_API_KEY }}
+      TF_VAR_tailscale_auth_key: ${{ secrets.TAILSCALE_AUTH_KEY }}
+      TF_VAR_hf_token: ${{ secrets.HF_TOKEN }}
       TF_VAR_telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TF_VAR_telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
-      TF_VAR_ollama_model: ${{ inputs.ollama_model }}
-      TF_VAR_ollama_image_name: ${{ inputs.ollama_image_name }}
+      TF_VAR_model_preset: ${{ inputs.model_preset }}
+      TF_VAR_custom_model_id: ${{ inputs.custom_model_id }}
+      TF_VAR_max_model_len: ${{ inputs.max_model_len }}
+      TF_VAR_vllm_image_name: ${{ inputs.vllm_image_name }}
       TF_VAR_gpu_type_id: ${{ inputs.gpu_type_id }}
       TF_VAR_cloud: ${{ inputs.cloud }}
+      TF_VAR_tailscale_hostname: ${{ inputs.tailscale_hostname }}
+      TF_VAR_tailscale_tags: ${{ inputs.tailscale_tags }}
 
     steps:
       - name: Check out repository
@@ -126,10 +167,14 @@ jobs:
         with:
           terraform_version: "1.11.4"
 
-      - name: Validate secret
+      - name: Validate secrets
         run: |
           test -n "${TF_VAR_runpod_api_key}" || {
             echo "RUNPOD_API_KEY secret is not set."
+            exit 1
+          }
+          test -n "${TF_VAR_tailscale_auth_key}" || {
+            echo "TAILSCALE_AUTH_KEY secret is not set."
             exit 1
           }
           test -n "${AWS_ROLE_TO_ASSUME}" || {
